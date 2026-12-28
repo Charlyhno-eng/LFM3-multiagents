@@ -1,0 +1,8 @@
+# Architecture de LFM3 Studio
+
+- Le client React dans `web/src` utilise React Router et Tailwind. Vite produit des fichiers autonomes, polices incluses.
+- `web/server/index.js` sert ces fichiers et une API HTTP locale. SQLite conserve un document versionné par équipe. Une écriture obsolète est refusée. Une seule opération de génération est admise à la fois pour le studio.
+- `team.js` demande au modèle de produire un plan JSON contraint par GBNF de un à quatre agents. L’éditeur permet d’en ajouter. Le serveur lance chaque spécialiste demandé puis, si activée, une synthèse. Aucun appel récursif ni outil externe. Le navigateur reçoit des événements JSON séparés par des sauts de ligne. Seul un tour complet est enregistré.
+- `engine.js` répartit les tâches sur deux processus C persistants maximum. Chaque processus est libéré après cinq minutes sans utilisation. Il est lancé à la demande, dispose de deux threads de calcul et d’un contexte de 8 192 jetons. Les processus ouvrent le même GGUF avec le moteur natif. Linux peut mutualiser les pages du fichier mappé. Les contextes et les tampons restent séparés. Arrêter un tour termine les processus concernés.
+- `src/app/worker.c` lit sur un tube les tailles en octets du prompt et de la grammaire et le budget de génération, puis les deux chaînes. Les fragments sont encodés en hexadécimal et reconstitués en UTF-8 côté serveur. Le moteur est réinitialisé entre missions. Chaque agent reçoit l’objectif, sa mission et les 2 600 derniers caractères de son historique filtré, synthèses comprises. La synthèse reçoit au plus 1 200 caractères par réponse et 4 800 caractères au total.
+- `mini-engine` et les optimisations de `src/backend` restent indépendants de l’interface. `LFM3ngine-bench` est réservé aux essais.

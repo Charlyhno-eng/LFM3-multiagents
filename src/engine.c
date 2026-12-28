@@ -46,11 +46,9 @@ static void discard_compute_scratch(struct llama_context *context)
 
 static const char system_message[] =
     "<|im_start|>system\n"
-    "Réponds dans la langue du dernier message, sauf demande contraire. "
-    "Si la question est en français, réponds en français. "
-    "Respecte le contexte, le format et la longueur demandés. Vérifie ton raisonnement. "
-    "Développe les points utiles et illustre-les par des exemples quand cela aide. "
-    "Utilise Markdown si utile. Évite les répétitions et les conjectures.<|im_end|>\n";
+    "Use the language of the latest user request unless instructed otherwise. "
+    "Respect the provided context, format and length. Check your reasoning. "
+    "Use Markdown when useful. Avoid repetition and unsupported assumptions.<|im_end|>\n";
 
 struct MiniEngine {
     struct llama_model *model;

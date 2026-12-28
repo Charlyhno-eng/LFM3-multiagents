@@ -1,42 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import {
-  Users,
-  ArrowUpRight,
-  ArrowUp,
-  Trash2,
-  Store,
-  CodeXml,
-  Megaphone,
-  LoaderCircle,
-  Square,
-  Network,
-  SlidersHorizontal,
-  Sparkles,
-} from "lucide-react";
-import Markdown from "react-markdown";
-import Robots, { Avatar } from "./Robots";
-import { stream } from "./api";
-const examples = [
-  [
-    Store,
-    "Gestion de boutique",
-    "Stocks, ventes et comptabilité",
-    "Je gère une boutique. Je veux suivre mes stocks, analyser mes ventes et préparer ma comptabilité.",
-  ],
-  [
-    CodeXml,
-    "Développement web",
-    "Conception, code et tests",
-    "Je veux développer une application web. Aide-moi à définir son architecture, à écrire le code et à le tester.",
-  ],
-  [
-    Megaphone,
-    "Création de contenu",
-    "Stratégie, rédaction et SEO",
-    "Je veux créer un blog avec une stratégie éditoriale, la rédaction des articles et leur optimisation SEO.",
-  ],
-];
+import { ArrowUp, LoaderCircle, Square, Network, Sparkles } from "lucide-react";
+import Threads from "./Threads";
+import Robots from "./Robots";
+import { stream, post } from "./api";
 
 export default function Workspace({
   team,
@@ -50,38 +17,49 @@ export default function Workspace({
   const [input, type] = useState(""),
     [target, choose] = useState(""),
     [live, display] = useState([]),
-    [rate, speed] = useState(0);
-  const controller = useRef(),
-    box = useRef(),
-    end = useRef();
-  const follow = useRef(true);
-  useEffect(() => {
-    const scroller = end.current?.closest(".overflow-auto");
-    if (!scroller) return;
-    function track() {
-      follow.current =
-        scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 90;
-    }
-    scroller.addEventListener("scroll", track);
-    return () => scroller.removeEventListener("scroll", track);
-  }, []);
-  useEffect(() => {
-    if (follow.current && (live.length || team?.messages.length))
-      end.current?.scrollIntoView({ block: "end" });
-  }, [live, team?.messages.length]);
+    [stage, setStage] = useState(""),
+    [brief, setBrief] = useState(""),
+    [view, setView] = useState("summary"),
+    [active, setActive] = useState([]),
+    [queued, queue] = useState(false),
+    [stopping, stop] = useState(false);
+  const token = useRef();
+  const controller = useRef();
   useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => {
+    if (queued && !busy) {
+      queue(false);
+      run();
+    }
+  }, [queued, busy]);
   async function run(e) {
-    e.preventDefault();
-    if (busy || !input.trim()) return;
+    e?.preventDefault();
+    if (!input.trim() || (queued && busy)) return;
+    if (busy) {
+      if (team) queue(true);
+      return;
+    }
+    token.current = crypto.randomUUID();
+    if (team) type("");
     const abort = (controller.current = new AbortController());
     lock(true);
     fail("");
-    speed(0);
-    follow.current = true;
-    display([{ agent: "user", name: "Vous", text: input, target }]);
+    if (team) {
+      setActive([]);
+      setView("live");
+    }
+    display([
+      {
+        agent: "user",
+        name: "You",
+        text: input,
+        target: target === "all" ? "" : target,
+      },
+    ]);
     try {
       const t = await stream(
         {
+          token: token.current,
           action: team ? "chat" : "create",
           id: team?.id,
           version: team?.version,
@@ -90,38 +68,63 @@ export default function Workspace({
         },
         abort.signal,
         (d) => {
+          if (d.stage !== undefined) {
+            setStage(d.stage);
+            if (d.active) {
+              setActive(d.active);
+              setView("live");
+            }
+            if (d.brief !== undefined) setBrief(d.brief);
+
+            if (!d.message) return;
+          }
+          if (d.warning) {
+            fail(d.warning);
+            queue(false);
+            return;
+          }
           display((prev) => {
             const next = [...prev];
-            next[d.index] = d.message || {
-              ...next[d.index],
-              text: next[d.index].text + d.chunk,
-            };
+            next[d.index] = d.message
+              ? { ...d.message, streaming: true, done: !!d.message.text }
+              : {
+                  ...next[d.index],
+                  rate: d.rate,
+                  text: next[d.index].text + d.chunk,
+                };
             return next;
           });
-          if (d.rate) speed(d.rate);
         },
       );
-      type("");
+      if (!team) type("");
       replace(t);
     } catch (e) {
-      if (!abort.signal.aborted) fail(e.message);
+      queue(false);
+      if (!abort.signal.aborted && e.message !== "Stopped") {
+        fail(e.message);
+        if (team) type((prev) => prev || input);
+      }
     } finally {
+      setView((current) => (current === "live" ? "summary" : current));
       display([]);
+      setStage("");
+      setBrief("");
+      stop(false);
       lock(false);
     }
   }
   const form = (
     <form className="composer" onSubmit={run}>
       <textarea
-        ref={box}
-        aria-label={team ? "Message" : "Objectif"}
-        disabled={busy}
-        value={busy && team ? "" : input}
+        aria-label={team ? "Message" : "Goal"}
+        disabled={busy && !team}
+        readOnly={queued}
+        value={input}
         maxLength={1600}
         placeholder={
           team
-            ? "Écrivez votre message…"
-            : "Ex. Je gère une petite boutique et je veux automatiser le suivi de mes stocks, ma comptabilité et mes commandes…"
+            ? "Message your team…"
+            : "I run a small shop and need help with inventory, sales analysis and accounting…"
         }
         onChange={(e) => type(e.target.value)}
         onKeyDown={(e) => {
@@ -133,11 +136,14 @@ export default function Workspace({
         {team ? (
           <select
             disabled={busy}
-            aria-label="Destinataire"
+            aria-label="Recipient"
             value={target}
-            onChange={(e) => choose(e.target.value)}
+            onChange={(e) => {
+              choose(e.target.value);
+            }}
           >
-            <option value="">Toute l’équipe</option>
+            <option value="">Auto routing</option>
+            <option value="all">All agents</option>
             {team.agents.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}
@@ -147,30 +153,48 @@ export default function Workspace({
         ) : (
           <span className="auto">
             <Network />
-            Équipe automatique
+            Auto-assign roles
           </span>
         )}
         {busy ? (
-          <button
-            key="stop"
-            type="button"
-            className="primary"
-            onClick={(e) => {
-              e.preventDefault();
-              controller.current.abort();
-            }}
-          >
-            <Square size={14} />
-            Arrêter
-          </button>
+          <div className="row">
+            {team &&
+              input.trim() &&
+              (queued ? (
+                <button type="button" onClick={() => queue(false)}>
+                  Unqueue
+                </button>
+              ) : (
+                <button type="submit">Queue</button>
+              ))}
+            <button
+              disabled={stopping}
+              key="stop"
+              type="button"
+              className="primary"
+              onClick={(e) => {
+                e.preventDefault();
+                queue(false);
+                stop(true);
+                if (!team) controller.current.abort();
+                else
+                  post("stop", { token: token.current }).catch(() =>
+                    controller.current.abort(),
+                  );
+              }}
+            >
+              <Square size={14} />
+              Stop
+            </button>
+          </div>
         ) : ready ? (
           <button className="primary" disabled={!input.trim()}>
-            {team ? "Envoyer" : "Créer mon équipe"}
+            {team ? "Send" : "Create team"}
             {team ? <ArrowUp /> : <Sparkles />}
           </button>
         ) : (
           <Link to="/settings" className="primary">
-            Choisir le modèle
+            Choose model
           </Link>
         )}
       </div>
@@ -180,142 +204,23 @@ export default function Workspace({
     return (
       <section className="home">
         <Robots />
-        <h1>Créez votre équipe d’agents</h1>
+        <h1>Build your agent team</h1>
         <p className="subtitle">
-          Décrivez votre objectif, LFM3 compose une équipe sur mesure.
+          Describe your goal and LFM3 will assign the right roles.
         </p>
         {form}
-        {busy ? (
+        {busy && (
           <p className="row justify-center mt-8 text-violet-700">
             <LoaderCircle className="animate-spin" />
-            LFM3 définit les rôles et les missions…
+            LFM3 is assigning roles…
           </p>
-        ) : (
-          <>
-            <h2 className="mt-9 mb-4 text-left">Exemples de projets</h2>
-            <div className="grid sm:grid-cols-3 gap-3">
-              {examples.map(([Icon, title, desc, prompt], i) => (
-                <button
-                  className={"example c" + i}
-                  key={title}
-                  onClick={() => {
-                    type(prompt);
-                    box.current.focus();
-                  }}
-                >
-                  <ArrowUpRight className="float-right text-slate-400" />
-                  <span>
-                    <Icon />
-                  </span>
-                  <b>{title}</b>
-                  <small>{desc}</small>
-                </button>
-              ))}
-            </div>
-          </>
         )}
       </section>
     );
   return (
-    <section className="chat">
-      <div className="row sticky top-0 bg-white py-4 border-b border-slate-100 z-1">
-        <Users />
-        {team.agents.length} agent{team.agents.length > 1 ? "s" : ""}
-        {busy && rate > 0 && <small>{rate.toFixed(1)} tok/s</small>}
-        <Link
-          inert={busy}
-          className="secondary ml-auto"
-          to={"/team/" + team.id + "/edit"}
-        >
-          <SlidersHorizontal />
-          Configurer
-        </Link>
-        <button
-          disabled={busy}
-          title="Effacer les échanges"
-          onClick={() => edit("clear")}
-        >
-          <Trash2 />
-        </button>
-      </div>
-      <div className="grow">
-        {!team.messages.length && !busy && (
-          <div className="my-8">
-            <h1>{team.name}</h1>
-            <p className="my-4 text-slate-600">{team.goal}</p>
-            {team.agents.map((a, i) => (
-              <div className="agent" key={a.id}>
-                <Avatar i={i} />
-                <div>
-                  <b>{a.name}</b>
-                  <p>{a.role}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-        {[...team.messages, ...live].map((m, i) => (
-          <Message key={i} m={m} team={team} />
-        ))}
-        <div ref={end} className="h-2 scroll-mb-48" />
-      </div>
-      <div className="sticky bottom-0 bg-white pb-5 pt-2">{form}</div>
-    </section>
+    <Threads
+      {...{ team, live, active, stage, busy, edit, form, view, setView }}
+      brief={brief || team.brief}
+    />
   );
 }
-
-const Message = React.memo(function Message({ m, team }) {
-  return (
-    <article className={m.agent === "user" ? "user" : ""}>
-      <div className="row mb-2">
-        {m.agent === "summary" ? (
-          <Sparkles />
-        ) : (
-          m.agent !== "user" && (
-            <Avatar
-              i={Math.max(
-                0,
-                team.agents.findIndex((a) => a.id === m.agent),
-              )}
-            />
-          )
-        )}
-        <b>{m.name}</b>
-        {m.target && (
-          <small>
-            →{" "}
-            {team.agents.find((a) => a.id === m.target)?.name || "Ancien agent"}
-          </small>
-        )}
-      </div>
-      {m.text ? (
-        <div className="markdown">
-          <Markdown
-            allowedElements={[
-              "p",
-              "ol",
-              "ul",
-              "li",
-              "pre",
-              "code",
-              "em",
-              "strong",
-              "blockquote",
-              "h1",
-              "h2",
-              "h3",
-              "h4",
-              "br",
-              "hr",
-            ]}
-            unwrapDisallowed
-          >
-            {m.text}
-          </Markdown>
-        </div>
-      ) : (
-        <LoaderCircle className="animate-spin" />
-      )}
-    </article>
-  );
-});

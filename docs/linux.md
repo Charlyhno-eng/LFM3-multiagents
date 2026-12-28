@@ -1,29 +1,30 @@
-# Utiliser LFM3 Studio sous Linux
+# LFM3 Multi-Agents on Linux
 
-Suivez les commandes du [README](../README.md), puis ouvrez [le studio](http://127.0.0.1:3210).
-Le serveur écoute uniquement sur l’interface de boucle locale. Il est conçu pour un poste personnel de confiance, sans authentification. Ne le publiez pas sur un réseau.
+Follow the [installation instructions](../README.md) and open [the local app](http://127.0.0.1:3210). Stop the server with Ctrl+C in the terminal that started it. This single-user server has no authentication. Keep it on the loopback interface of a trusted computer.
 
-Dans **Paramètres**, indiquez un chemin local vers un GGUF LFM3 de confiance. La présence du fichier est contrôlée à l’enregistrement. La compatibilité est vérifiée à la première génération.
-La variable `MINI_MODEL` prévaut au démarrage sur le chemin enregistré, qui prévaut sur l’ancien fichier de préférences du terminal. `PORT` remplace le port 3210.
+## Set up the model
 
-1. Décrivez votre besoin puis cliquez sur **Créer mon équipe**. Les exemples remplissent le champ sans lancer le modèle.
-2. Relisez les missions. **Configurer** permet de les modifier, ajouter ou retirer des agents, changer l’objectif, désactiver la synthèse ou supprimer l’équipe.
-3. Écrivez à toute l’équipe ou choisissez un destinataire. Entrée envoie, Maj + Entrée ajoute une ligne. **Arrêter** abandonne le tour entier, y compris les réponses partielles.
-4. La corbeille du chat efface les échanges. Retirer un agent conserve ses anciens messages dans le journal.
+In **Settings**, enter the local path of a trusted LFM3 GGUF file. Saving checks that the file exists. The first generation checks model compatibility. At startup, `MINI_MODEL` takes priority over the saved path, followed by the old terminal preference. Set `PORT` to change the default port of 3210.
 
-Les agents proposent du texte. Ils ne peuvent ni consulter vos fichiers ni intervenir dans vos logiciels. Vérifiez leurs affirmations. Les échanges ciblés sont visibles dans le journal commun de l’interface.
+## Use a team
 
-Les données sont enregistrées en clair dans `~/.local/share/lfm3-studio/studio.sqlite`. Pour isoler une autre installation, définissez `LFM_DATA` avant le démarrage. Arrêtez le serveur avant de sauvegarder ou déplacer la base.
+1. Describe your goal and select **Create team**.
+2. Review roles under **Configure**. You can add or remove agents, edit the goal, set conversation facts or delete the team.
+3. **Live** automatically follows the current speakers during generation and switches to the synthesis when the team finishes. **Parallel** shows up to three threads depending on window width. Use the arrows to move between agents. Focus a thread or choose **Single agent** to read it in detail. **Answer** opens by default and shows one final response per turn. Each answer identifies its author or the contributors to a team synthesis. The latest synthesis also appears below the parallel threads.
+4. **Auto routing** picks specialists for each message. Separate independent tasks with “and” or “et”. Use “then” or “puis” to pass work to another specialist. Click a name above the threads to inspect that step. Choose **All agents** to broadcast or select a specific recipient. Changing the view alone does not change delivery. Press Enter to send, Shift+Enter for a line break. While replies stream, type another message and press Enter to queue it. **Unqueue** returns it to editing. **Stop** keeps the question and any partial replies and returns queued text to the composer. An unsent draft or queued message lives only in this tab until sent.
+5. Expand **Shared context** to inspect the goal and working facts. Use **Configure** to correct them. Changes to these fields start fresh working memory while keeping old threads readable. Click a team name to expand or collapse its chats. Use **+** beside the team name to start with separate history and facts. Empty chats without facts are discarded on switching. **Delete chat** removes the current conversation. **Configure → Delete team** removes every conversation in that team. Removing an agent hides its thread.
 
-## Test du navigateur avec le modèle réel
+The interface is in English. Replies follow the latest request's language where possible. Agents generate text only. Verify generated assumptions and calculations before using them.
 
-Après compilation, depuis la racine du dépôt, avec Chromium installé pour Playwright ou `CHROME` défini sur son exécutable :
+## Storage and testing
+
+Teams and messages remain in the original unencrypted database at `~/.local/share/lfm3-studio/studio.sqlite` for compatibility. Set `LFM_DATA` to choose another directory. Stop the app before copying the database.
+
+After building, run the browser test with Playwright Chromium installed or set `CHROME` to the Chromium executable. It uses a temporary directory and port 3437.
 
 ```sh
-MINI_MODEL=/chemin/LFM3-1.7B-Q4_K_M.gguf npm --prefix web test
+MINI_MODEL=/path/to/LFM3-1.7B-Q4_K_M.gguf npm --prefix web test
 ```
-
-Le test utilise un répertoire temporaire et le port 3437.
 
 ## Benchmark
 

@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { Plus, Trash2, ArrowLeft } from "lucide-react";
 import { Avatar } from "./Robots";
 export default function Editor({ team, edit }) {
-  const [draft, set] = useState(team);
+  const [draft, set] = useState({ ...team, brief: team.brief || "" });
   const update = (patch) => set({ ...draft, ...patch });
   function input(key, title, max, a = draft) {
     const Tag = key === "name" ? "input" : "textarea";
@@ -11,7 +11,7 @@ export default function Editor({ team, edit }) {
       <label>
         {title}
         <Tag
-          required
+          required={key !== "brief"}
           maxLength={max}
           value={a[key]}
           onChange={(e) => {
@@ -38,19 +38,16 @@ export default function Editor({ team, edit }) {
     >
       <Link className="row" to={"/team/" + team.id}>
         <ArrowLeft />
-        Retour aux échanges
+        Back to threads
       </Link>
-      <h1>Configurer l’équipe</h1>
-      {input("name", "Nom de l’équipe", 60)}
-      {input("goal", "Objectif partagé", 1600)}
-      <label className="row">
-        <input
-          type="checkbox"
-          checked={draft.synthesis}
-          onChange={(e) => update({ synthesis: e.target.checked })}
-        />
-        Synthétiser les réponses de plusieurs agents
-      </label>
+      <h1>Team settings</h1>
+      {input("name", "Team name", 60)}
+      {input("goal", "Shared goal", 1600)}
+      {input("brief", "Conversation context", 1600)}
+      <small>
+        All agents use these facts. Changing the goal or context starts fresh
+        working memory and keeps past threads visible.
+      </small>
       {draft.agents.map((a, i) => (
         <div className="panel" key={a.id}>
           <div className="row">
@@ -59,7 +56,7 @@ export default function Editor({ team, edit }) {
             <button
               type="button"
               className="ml-auto"
-              aria-label="Retirer cet agent"
+              aria-label="Remove agent"
               disabled={draft.agents.length === 1}
               onClick={() =>
                 update({ agents: draft.agents.filter((x) => x !== a) })
@@ -68,8 +65,8 @@ export default function Editor({ team, edit }) {
               <Trash2 />
             </button>
           </div>
-          {input("name", "Nom", 60, a)}
-          {input("role", "Mission", 800, a)}
+          {input("name", "Name", 60, a)}
+          {input("role", "Role", 800, a)}
         </div>
       ))}
       <button
@@ -85,7 +82,7 @@ export default function Editor({ team, edit }) {
         }
       >
         <Plus />
-        Ajouter un agent
+        Add agent
       </button>
       <div className="row justify-between mt-8">
         <button
@@ -93,9 +90,9 @@ export default function Editor({ team, edit }) {
           className="text-red-700"
           onClick={() => edit("delete")}
         >
-          Supprimer l’équipe
+          Delete team
         </button>
-        <button className="primary">Enregistrer</button>
+        <button className="primary">Save</button>
       </div>
     </form>
   );

@@ -19,13 +19,13 @@ export default function Config({ state, set, fail }) {
         }
       }}
     >
-      <h1>Modèle local</h1>
+      <h1>Local model</h1>
       <p>
-        Indiquez le chemin du fichier LFM3 1.7B Q4_K_M sur cette machine. Le
-        moteur le chargera à la première demande.
+        Enter the path to your local LFM3 1.7B Q4_K_M file. The engine loads on
+        the first request.
       </p>
       <label>
-        Chemin du fichier GGUF
+        GGUF file path
         <input
           required
           value={path}
@@ -36,23 +36,22 @@ export default function Config({ state, set, fail }) {
         />
       </label>
       <div className="row">
-        <button className="primary">Enregistrer</button>
+        <button className="primary">Save</button>
         {ok && (
           <>
             <Check />
-            Chemin enregistré
+            Path saved
           </>
         )}
       </div>
       <div className="panel">
         <div className="row">
           <LockKeyhole />
-          Données locales
+          Local storage
         </div>
         <p>
-          Les équipes et leurs échanges sont enregistrés sur cet ordinateur.
-          Deux agents peuvent répondre simultanément. Les suivants attendent
-          leur tour.
+          Teams and conversations stay on this computer. Two agents can generate
+          at once. Additional agents wait in the queue.
         </p>
       </div>
     </form>

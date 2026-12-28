@@ -18,7 +18,7 @@ int main(void)
     atomic_bool cancel = false;
     const char *error = NULL;
     MiniOptions options = {.model_path = getenv("MINI_MODEL"), .context = 8192,
-                           .threads = 2, .max_tokens = 1024, .quiet_backend = true,
+                           .threads = 2, .max_tokens = 0, .quiet_backend = true,
                            .seed = 412};
     if (!options.model_path) return 1;
     MiniEngine *engine = mini_open(&options, &cancel, &error);

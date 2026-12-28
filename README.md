@@ -1,8 +1,8 @@
-# LFM3 Studio
+# LFM3 Multi-Agents
 
-Application web locale pour composer et faire travailler des équipes d’agents sur CPU avec LFM3. Installation sous Linux avec Node.js 24, npm, CMake 3.22+ et un compilateur C/C++.
+Build and run local AI teams on a Linux CPU with LFM3. Requires Node.js 24, npm, CMake 3.22+ and a C/C++ toolchain.
 
-[Télécharger LFM3 1.7B Q4_K_M GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/main/LFM3-1.7B-Q4_K_M.gguf)
+[Download LFM3 1.7B Q4_K_M GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/main/LFM3-1.7B-Q4_K_M.gguf)
 
 ```sh
 cmake -S . -B build-web
@@ -16,4 +16,4 @@ npm --prefix web start
 # http://127.0.0.1:3210
 ```
 
-L’ancien réglage `/model` est repris au premier lancement. Pour le modifier, ouvrez **Paramètres**.
+The app imports the previous `/model` path on first use. Open **Settings** to change it.

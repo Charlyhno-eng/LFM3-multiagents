@@ -8,11 +8,12 @@ const binary = fileURLToPath(
 );
 const slots = [{}, {}],
   queue = [];
+export const workerCount = slots.length;
 export function unload() {
   for (const slot of slots) {
     slot.proc?.kill();
     slot.proc = null;
-    slot.job?.finish(new Error("Modèle changé."));
+    slot.job?.finish(new Error("Model changed."));
   }
 }
 function schedule() {
@@ -20,7 +21,7 @@ function schedule() {
     if (slot.job || !queue.length) continue;
     const job = queue.shift();
     if (job.signal.aborted) {
-      job.reject(new Error("Arrêté"));
+      job.reject(new Error("Stopped"));
       queueMicrotask(schedule);
       continue;
     }
@@ -36,9 +37,7 @@ function schedule() {
         slot.proc = null;
         proc.kill();
         slot.job?.finish(
-          new Error(
-            "Moteur indisponible. Vérifiez la compilation et le fichier GGUF.",
-          ),
+          new Error("Engine unavailable. Check the build and GGUF file."),
         );
       };
       proc.on("error", fail).on("close", fail);
@@ -47,24 +46,37 @@ function schedule() {
         const j = slot.job;
         if (!j || slot.proc !== proc) return;
         if (line.startsWith("+")) {
+          j.timer.refresh();
           const [rate, hex] = line.slice(1).split(" ");
           const chunk = j.decoder.write(Buffer.from(hex || "", "hex"));
           j.text += chunk;
-          j.delta(chunk, Number(rate));
+          // The model can reopen a hidden thinking block even in direct mode.
+          // Bound silent decoding so a single specialist cannot stall the team.
+          if (chunk.trim()) j.silent = 0;
+          else if (++j.silent >= 32 && !j.grammar && !j.text.trim()) {
+            slot.proc = null;
+            proc.kill("SIGKILL");
+            j.finish(
+              j.text.trim() ? null : new Error("Empty model response."),
+              true,
+            );
+            return;
+          }
+          if (chunk) j.delta(chunk, Number(rate));
         } else if (line.startsWith("!")) {
           slot.proc = null;
           proc.kill();
           j.finish(new Error(line.slice(1)));
         } else if (line === "done" || line === "limit") {
           j.finish(
-            j.text.trim() ? null : new Error("Réponse vide du modèle."),
+            j.text.trim() ? null : new Error("Empty model response."),
             line === "limit",
           );
         }
       });
     }
     const abort = () => slot.proc?.kill("SIGKILL");
-    const timer = setTimeout(abort, 240000);
+    const timer = (job.timer = setTimeout(abort, 240000));
     job.signal.addEventListener("abort", abort);
     job.finish = (error, limited) => {
       clearTimeout(timer);
@@ -76,11 +88,9 @@ function schedule() {
         slot.proc = null;
       }, 300000).unref();
       if (error) job.reject(error);
-      else
-        job.resolve(
-          job.text.trim() +
-            (limited ? "\n\n[Limite de génération atteinte]" : ""),
-        );
+      else if (limited && job.limit)
+        job.reject(new Error("Incomplete structured response."));
+      else job.resolve({ text: job.text, limited });
       schedule();
     };
     const { prompt, grammar, limit } = job;
@@ -96,13 +106,13 @@ function schedule() {
     );
   }
 }
-export function generate(
+function segment(
   model,
   signal,
   prompt,
   delta = () => {},
   grammar = "",
-  limit = 768,
+  limit = 0,
 ) {
   return new Promise((resolve, reject) => {
     if (
@@ -110,7 +120,7 @@ export function generate(
       Buffer.byteLength(grammar) >= 8192 ||
       prompt.includes("\0")
     )
-      return reject(new Error("Consigne trop longue ou invalide."));
+      return reject(new Error("Invalid or oversized prompt."));
     queue.push({
       model,
       signal,
@@ -120,9 +130,40 @@ export function generate(
       delta,
       resolve,
       reject,
+      silent: 0,
       text: "",
       decoder: new StringDecoder(),
     });
     schedule();
   });
+}
+
+// Keep the original instructions and recent prose across context windows.
+export async function generate(
+  model,
+  signal,
+  prompt,
+  delta,
+  grammar,
+  limit = 0,
+) {
+  return complete(prompt, (next) =>
+    segment(model, signal, next, delta, grammar, limit),
+  );
+}
+
+export async function complete(prompt, read) {
+  let text = "",
+    next = prompt;
+  for (;;) {
+    const part = await read(next);
+    text += part.text;
+    if (!part.limited) return text.trim();
+    next =
+      prompt.slice(0, 2000) +
+      "\n" +
+      (prompt.length > 2000 ? prompt.slice(-1600) : "") +
+      "\nContinue the unfinished answer exactly where it stopped. Do not repeat the excerpt. Finish naturally. Last excerpt:\n" +
+      text.slice(-2400);
+  }
 }

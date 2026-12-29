@@ -13,7 +13,7 @@ import {
   LoaderCircle,
 } from "lucide-react";
 import { Link } from "react-router";
-import { Avatar } from "./Robots";
+import { Avatar, Crew } from "./Robots";
 
 const Body = React.memo(function Body({ text }) {
   return (
@@ -66,10 +66,17 @@ function conversation(messages) {
   const output = [];
   for (let i = 0; i < messages.length;) {
     const request = messages[i++];
-    output.push(request);
     const replies = [];
-    while (i < messages.length && messages[i].agent !== "user")
-      replies.push(messages[i++]);
+    const rounds = new Map();
+    while (i < messages.length && messages[i].agent !== "user") {
+      const reply = messages[i++];
+      replies.push(reply);
+      if (reply.round) {
+        if (!rounds.has(reply.round)) rounds.set(reply.round, []);
+        rounds.get(reply.round).push(reply);
+      }
+    }
+    output.push(rounds.size ? { ...request, rounds } : request);
     const final = replies.find((m) => m.final || m.agent === "summary");
     if (final)
       output.push(
@@ -78,16 +85,86 @@ function conversation(messages) {
               ...final,
               source:
                 "Team synthesis · " +
-                replies
-                  .filter((m) => m.agent !== "summary" && !m.partial)
-                  .map((m) => m.name)
-                  .join(" + "),
+                [
+                  ...new Set(
+                    replies
+                      .filter(
+                        (m) =>
+                          m.agent !== "summary" &&
+                          m.agent !== "proposal" &&
+                          !m.partial,
+                      )
+                      .map((m) => m.name),
+                  ),
+                ].join(" + "),
             }
           : final,
       );
     else if (!request.streaming) output.push(...replies.filter((m) => m.text));
   }
   return output;
+}
+// Defer Markdown rendering of potentially long drafts until inspected.
+function Contribution({ message }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>{message.name}</summary>
+      {open && <Body text={message.text} />}
+    </details>
+  );
+}
+function Reviews({ message }) {
+  const { reviews, rounds } = message;
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="reviews"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary>
+        {reviews.length} {reviews.length === 1 ? "round" : "rounds"} ·{" "}
+        {reviews.at(-1).reason || "Review notes"}
+      </summary>
+      {open &&
+        reviews.map((r) => (
+          <div key={r.round} className="review">
+            <p>
+              <b>
+                Round {r.round} {r.phase && "· " + r.phase}
+              </b>{" "}
+              · {[r.reason, r.feedback].filter(Boolean).join(" · ")}
+            </p>
+            {rounds?.get(r.round)?.map((reply) => (
+              <Contribution key={reply.agent} message={reply} />
+            ))}
+          </div>
+        ))}
+    </details>
+  );
+}
+function Duration({ request, live, label = "Task time" }) {
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    if (!live) return;
+    const timer = setInterval(() => tick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [live]);
+  const ms =
+    request.durationMs ??
+    (live && request.startedAt ? Math.max(0, now - request.startedAt) : null);
+  if (ms == null) return null;
+  return (
+    <small className="duration">
+      {live ? "Working" : label} ·{" "}
+      {ms < 60000
+        ? (ms / 1000).toFixed(1) + " s"
+        : Math.floor(ms / 60000) +
+          " min " +
+          Math.floor((ms / 1000) % 60) +
+          " s"}
+    </small>
+  );
 }
 function Thread({ agent, index, messages, focus, status, wide }) {
   const ref = useRef(),
@@ -133,23 +210,56 @@ function Thread({ agent, index, messages, focus, status, wide }) {
         }}
       >
         {!shown.length && (
-          <div className="mission">
+          <div className={summary ? "mission welcome" : "mission"}>
+            {summary && <Crew />}
             <h2>{summary ? "Start a conversation" : "Role"}</h2>
             {agent.role}
           </div>
         )}
         {shown.map((m, i) => (
           <article key={i} className={m.agent === "user" ? "user" : ""}>
-            {m.agent === "user" && <h2>You</h2>}
+            {m.agent === "user" && (
+              <>
+                <h2>You</h2>
+                {m.durationMs != null && <Duration request={m} />}
+                {m.search && (
+                  <details className="sources">
+                    <summary>
+                      DuckDuckGo · {m.search.source} ({m.search.hits.length})
+                    </summary>
+                    <small>{m.search.query}</small>
+                    {m.search.hits.map((hit, i) => (
+                      <a
+                        key={i}
+                        href={hit.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        [{i + 1}] {hit.title}
+                      </a>
+                    ))}
+                  </details>
+                )}
+              </>
+            )}
             {summary && m.agent !== "user" && (
               <h2 className="byline">{m.source || m.name}</h2>
             )}
+            {m.round && (
+              <h2>
+                Round {m.round} {m.phase && "· " + m.phase}
+              </h2>
+            )}
+            {m.truncated && <small>Draft reached its token limit</small>}
             {m.partial && !m.streaming && <small>Interrupted</small>}
             {m.text ? (
               <Body text={m.text} />
             ) : (
               m.streaming && <LoaderCircle className="animate-spin" />
             )}
+            {m.warning && <small className="text-amber-300">{m.warning}</small>}
+            {m.interruption && <small>{m.interruption}</small>}
+            {!!m.reviews?.length && <Reviews message={m} />}
           </article>
         ))}
       </div>
@@ -164,6 +274,7 @@ export default function Threads({
   stage,
   brief,
   busy,
+  readOnly,
   edit,
   form,
   view,
@@ -185,10 +296,7 @@ export default function Threads({
     : team.messages.findLast((m) => m.agent === "user")?.route;
   const ids = recent?.flat() || [];
   const following = view === "live";
-  const pending = active.filter(
-    (id) => !live.some((m) => m.agent === id && m.done),
-  );
-  const current = pending.length ? pending : active;
+  const current = active;
   const agents = following
     ? team.agents.filter((a) => current.includes(a.id))
     : [...team.agents].sort(
@@ -204,7 +312,7 @@ export default function Threads({
   const summary = {
     id: "summary",
     name: "Final answer",
-    role: "Ask a question or request a team demo. Your answer will appear here. Select Parallel to inspect individual contributions.",
+    role: "Send a task below. Switch to Parallel to follow each agent’s work.",
   };
   const selected = agents.find((a) => a.id === view);
   const visible =
@@ -215,15 +323,22 @@ export default function Threads({
         : agents.slice(offset, offset + count);
   const messages = [...team.messages, ...live];
   const last = messages.at(-1);
+  const latestRequest = messages.findLast((m) => m.agent === "user");
   const synthesis = last?.agent === "summary" ? last : null;
 
   function status(id) {
-    const m = live.find((m) => (id === "summary" ? m.final : m.agent === id));
+    const m = live.findLast((m) =>
+      id === "summary" ? m.final : m.agent === id,
+    );
     if (busy && id === "summary" && !m)
       return (
         stage ||
         "Working · " +
-          live.filter((m) => m.agent !== "user" && m.done).length +
+          new Set(
+            live
+              .filter((m) => m.agent !== "user" && m.done)
+              .map((m) => m.agent),
+          ).size +
           " of " +
           ids.length +
           " agents complete"
@@ -231,6 +346,7 @@ export default function Threads({
     if (!busy || (id !== "summary" && live[0]?.target && live[0].target !== id))
       return "Ready";
     if (plan && !ids.includes(id) && id !== "summary") return "Idle";
+    if (!m && !current.includes(id)) return "Waiting";
     if (stage && !m) return stage;
     if (m?.done) return "Complete";
     if (m?.text) return "Writing · " + (m.rate || 0).toFixed(1) + " tok/s";
@@ -270,6 +386,14 @@ export default function Threads({
           </select>
         </div>
         <div className="row tools">
+          {latestRequest && (
+            <Duration
+              key={latestRequest.startedAt}
+              request={latestRequest}
+              live={busy && !!live.length}
+              label="Last task"
+            />
+          )}
           {lanes && agents.length > count && (
             <>
               <button
@@ -291,12 +415,16 @@ export default function Threads({
               </button>
             </>
           )}
-          <Link inert={busy} className="row" to={"/team/" + team.id + "/edit"}>
+          <Link
+            inert={readOnly}
+            className="row"
+            to={"/team/" + team.id + "/edit"}
+          >
             <SlidersHorizontal />
             Configure
           </Link>
           <button
-            disabled={busy}
+            disabled={readOnly}
             className="row danger"
             title="Delete this conversation"
             onClick={() => edit("deleteChat")}

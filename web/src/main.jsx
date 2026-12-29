@@ -16,10 +16,10 @@ import {
   ChevronRight,
   Menu,
   X,
-  Cpu,
-  Layers,
-  PanelLeft,
+  Trash2,
+  Boxes,
 } from "lucide-react";
+import Modules from "./Modules";
 import Workspace from "./Workspace";
 import Editor from "./Editor";
 import Config from "./Config";
@@ -39,17 +39,40 @@ function App() {
     if (id) expand((prev) => ({ ...prev, [id]: true }));
   }, [id]);
   const team = state?.teams.find((t) => t.id === id);
-  const settings = location.pathname === "/settings";
+  const path = location.pathname;
+  const settings = path === "/settings";
+  const running = busy || !!state?.active;
   useEffect(() => {
-    fetch("/api/state")
-      .then((r) => r.json())
-      .then(set)
-      .catch(() => fail("Server unavailable. Reload the page."));
-  }, []);
+    if (busy) return;
+    const controller = new AbortController();
+    let timer;
+    async function refresh() {
+      try {
+        const response = await fetch("/api/state", {
+          signal: controller.signal,
+        });
+        const data = await response.json();
+        if (controller.signal.aborted) return;
+        set(data);
+        fail((e) => (e === "Server unavailable. Retrying…" ? "" : e));
+        if (data.active) timer = setTimeout(refresh, 1200);
+      } catch {
+        if (!controller.signal.aborted) {
+          fail("Server unavailable. Retrying…");
+          timer = setTimeout(refresh, 3000);
+        }
+      }
+    }
+    refresh();
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [busy]);
   useEffect(() => {
     toggle(false);
     fail("");
-  }, [id, sub, settings]);
+  }, [path]);
   if (!state) return <p className="p-8">{error || "Loading workspace…"}</p>;
   function replace(t) {
     set((s) => ({ ...s, teams: [t, ...s.teams.filter((x) => x.id !== t.id)] }));
@@ -76,8 +99,8 @@ function App() {
         await post("edit", { ...fields, action, openId })
       ).json();
       if (action === "delete") {
-        set({ ...state, teams: state.teams.filter((x) => x.id !== id) });
-        nav("/");
+        set({ ...state, teams: state.teams.filter((x) => x.id !== data.id) });
+        if (id === data.id) nav("/");
       } else {
         if (action === "newChat") expand((prev) => ({ ...prev, [t.id]: true }));
         replace(t);
@@ -87,9 +110,14 @@ function App() {
       fail(e.message);
     }
   }
-  const title = settings ? "Settings" : team?.name || "New team";
+
   return (
-    <div className="flex h-dvh">
+    <div
+      className="flex h-dvh"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") toggle(false);
+      }}
+    >
       {open && (
         <button
           aria-label="Close"
@@ -99,17 +127,22 @@ function App() {
       )}
       <aside className={(open ? "flex" : "hidden") + " md:flex flex-col"}>
         <div className="flex items-center gap-2.5 font-bold text-[17px] tracking-tight mb-8">
-          <span className="logo">
-            <Layers size={23} />
-          </span>
+          <img width="35" height="35" src="/logo.svg" alt="" />
           LFM3 Multi-Agents
         </div>
-        <nav inert={busy} className="flex flex-col min-h-0 flex-1">
-          <Link className="new" to="/">
+        <nav className="flex flex-col min-h-0 flex-1">
+          <Link
+            onClick={() => toggle(false)}
+            inert={running}
+            className="new"
+            to="/"
+          >
             <Plus />
             New team
           </Link>
-          <h2 className="mt-9 mb-3 px-2">My teams</h2>
+          <h2 className="mt-9 mb-3 px-2">
+            My teams <span className="float-right">{state.teams.length}</span>
+          </h2>
           <div className="overflow-auto grow">
             {state.teams.map((t) => (
               <div key={t.id} className="team-tree">
@@ -126,12 +159,23 @@ function App() {
                     <span className="truncate">{t.name}</span>
                   </button>
                   <button
+                    disabled={running}
                     className="add-chat"
                     title="New chat"
                     aria-label={"New chat in " + t.name}
                     onClick={() => edit("newChat", t)}
                   >
                     <Plus />
+                  </button>
+                  <button
+                    type="button"
+                    className="add-chat danger"
+                    title="Delete team"
+                    aria-label={"Delete team " + t.name}
+                    disabled={running}
+                    onClick={() => edit("delete", t)}
+                  >
+                    <Trash2 />
                   </button>
                 </div>
                 {expanded[t.id] && (
@@ -143,6 +187,7 @@ function App() {
                       return (
                         <button
                           key={c.chatId || t.id}
+                          disabled={running && c !== t}
                           title={title}
                           aria-current={
                             id === t.id && c === t && !sub ? "page" : undefined
@@ -167,44 +212,53 @@ function App() {
               <p className="px-2 text-sm text-slate-500">No teams yet</p>
             )}
           </div>
-          <NavLink to="/settings">
-            <Settings />
-            Settings
-          </NavLink>
-        </nav>
-        <div className="model">
-          <Cpu />
-          <div>
-            <b>LFM3 1.7B</b>
-            <small>CPU · Local inference</small>
+          {state.active && (
+            <div className="panel text-sm">
+              <Link
+                onClick={() => toggle(false)}
+                to={"/team/" + state.active.id}
+              >
+                {state.active.stage || "Working…"} · Open run
+              </Link>
+              <button
+                onClick={() =>
+                  post("stop", { token: state.active.token }).catch((e) =>
+                    fail(e.message),
+                  )
+                }
+              >
+                Stop run
+              </button>
+            </div>
+          )}
+          <div className="border-t border-slate-700 mt-3 pt-3">
+            <NavLink onClick={() => toggle(false)} to="/modules">
+              <Boxes />
+              Modules
+            </NavLink>
+            <NavLink onClick={() => toggle(false)} to="/settings">
+              <Settings />
+              Settings
+            </NavLink>
           </div>
-        </div>
+        </nav>
       </aside>
       <main className="flex-1 min-w-0 flex flex-col">
-        <header>
-          <button
-            aria-label="Menu"
-            className="md:hidden"
-            onClick={() => toggle(true)}
-          >
-            <Menu />
-          </button>
-          <PanelLeft className="hidden md:block text-slate-400" />
-          <span className="hidden sm:inline text-slate-500">Workspace</span>
-          <ChevronRight className="hidden sm:block text-slate-400" />
-          <b className="truncate">{title}</b>
-          <span className="status ml-auto">
-            <i className={state.ready ? "" : "warn"} />
-            {state.ready ? "Local mode" : "GGUF required"}
-          </span>
-        </header>
+        <button
+          aria-label="Menu"
+          className="mobile-nav md:hidden"
+          onClick={() => toggle(true)}
+        >
+          <Menu />{" "}
+          <span className="truncate">{team?.name || "LFM3 Multi-Agents"}</span>
+        </button>
         {error && (
           <div
             role="alert"
             className="bg-red-50 text-red-800 px-5 py-3 flex justify-between"
           >
             {error}
-            <button onClick={() => fail("")}>
+            <button aria-label="Dismiss error" onClick={() => fail("")}>
               <X />
             </button>
           </div>
@@ -213,14 +267,17 @@ function App() {
           className="overflow-auto flex-1 flex flex-col"
           key={location.pathname + (team?.chatId || "")}
         >
-          {settings ? (
-            <Config state={state} set={set} fail={fail} />
+          {path === "/modules" ? (
+            <Modules {...{ state, set, fail, running }} />
+          ) : settings || path === "/resources" ? (
+            <Config running={running} state={state} set={set} fail={fail} />
           ) : id && !team ? (
             <p className="m-auto">Team not found.</p>
-          ) : sub === "edit" ? (
-            <Editor team={team} edit={edit} />
+          ) : !team || sub === "edit" ? (
+            <Editor team={team} edit={edit} disabled={running} />
           ) : (
             <Workspace
+              background={state.active}
               {...{ team, replace, fail, busy, lock, edit, ready: state.ready }}
             />
           )}
@@ -233,9 +290,11 @@ function App() {
 createRoot(document.getElementById("root")).render(
   <BrowserRouter>
     <Routes>
-      {["/", "/settings", "/team/:id/*"].map((path) => (
-        <Route key={path} path={path} element={<App />} />
-      ))}
+      {["/", "/settings", "/modules", "/resources", "/team/:id/*"].map(
+        (path) => (
+          <Route key={path} path={path} element={<App />} />
+        ),
+      )}
     </Routes>
   </BrowserRouter>,
 );

@@ -1,11 +1,13 @@
+import { resources } from "./resources.js";
 import express from "express";
 import { DatabaseSync } from "node:sqlite";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
-import { unload } from "./engine.js";
-import { design, discuss } from "./team.js";
+import { unload, setWorkers } from "./engine.js";
+import { budget } from "./rounds.js";
+import { discuss } from "./team.js";
 
 process.umask(0o077);
 const home = homedir(),
@@ -38,6 +40,8 @@ function initialModel() {
     return join(home, "LFM3-1.7B-Q4_K_M.gguf");
   }
 }
+let preference = get("workers") ?? "auto";
+if (preference !== "auto") setWorkers(preference);
 let model = initialModel(),
   busy = false;
 function valid(path) {
@@ -83,16 +87,42 @@ app.use("/api", express.json({ limit: "256kb" }), (req, res, next) => {
   }
   next();
 });
+app.get("/api/resources", async (_, res) =>
+  res.json(await resources(valid(model) ? model : null, preference)),
+);
 app.get("/api/state", (_, res) =>
   res.json({
+    active: active && {
+      id: active.id,
+      token: active.token,
+      stage: active.stage,
+      speakers: active.speakers,
+    },
+    workers: preference,
+    webSearch: get("webSearch") === true,
     model,
     ready: !!valid(model),
     teams: db
-      .prepare("SELECT value FROM items WHERE id!='model' ORDER BY rowid DESC")
+      .prepare(
+        "SELECT value FROM items WHERE id NOT IN ('model','webSearch','workers') ORDER BY rowid DESC",
+      )
       .all()
       .map((row) => JSON.parse(row.value)),
   }),
 );
+app.post("/api/workers", (req, res) => {
+  const count = req.body.workers;
+  if (count !== "auto") setWorkers(count);
+  put("workers", count);
+  preference = count;
+  res.json({ workers: preference });
+});
+app.post("/api/modules", (req, res) => {
+  const { webSearch } = req.body;
+  if (typeof webSearch !== "boolean") throw Error("Invalid setting");
+  put("webSearch", webSearch);
+  res.json({ webSearch });
+});
 app.post("/api/model", (req, res) => {
   const path = resolve(field(req.body.path, 4096).replace(/^~\//, home + "/"));
   if (!valid(path)) throw new Error("GGUF file not found on the local server.");
@@ -114,7 +144,10 @@ function save(team) {
 }
 app.post("/api/edit", (req, res) => {
   const b = req.body,
-    t = current(b);
+    t =
+      b.action === "create"
+        ? { id: crypto.randomUUID(), messages: [] }
+        : current(b);
   if (b.action === "delete") {
     db.prepare("DELETE FROM items WHERE id=?").run(t.id);
     return res.json({});
@@ -177,17 +210,20 @@ app.post("/api/stop", (req, res) => {
 app.post("/api/run", async (req, res) => {
   if (!valid(model)) throw new Error("Select a GGUF file in Settings.");
   const b = req.body,
-    creating = b.action === "create",
-    team = creating ? null : current(b);
+    team = current(b);
+  budget(b.mode, b.maxRounds, team.agents.length);
   const input = field(b.input, 1600);
   const token = field(b.token, 64);
+  const started = performance.now();
   busy = true;
   const controller = new AbortController();
-  active = { token, controller };
-  res.on("close", () => controller.abort());
+  active = { token, controller, id: team.id };
   res.type("application/x-ndjson");
   res.flushHeaders();
   const send = (data) => {
+    if (controller.signal.aborted && !data.team && !data.error) return;
+    if (data.stage !== undefined) active.stage = data.stage;
+    if (data.active) active.speakers = data.active;
     if (!res.destroyed) res.write(JSON.stringify(data) + "\n");
   };
   let snapshot;
@@ -207,28 +243,44 @@ app.post("/api/run", async (req, res) => {
       lastWrite = Date.now();
     }
   }
-  try {
-    if (creating) {
-      const result = await design(model, controller.signal, input);
-      if (!controller.signal.aborted) send({ team: save(result) });
-    } else {
-      await discuss(
-        model,
-        controller.signal,
-        team,
-        input,
-        b.target,
-        send,
-        checkpoint,
+  let checked = -Infinity;
+  async function adjustPool() {
+    if (performance.now() - checked < 3000) return;
+    const capacity = await resources(model, preference, controller.signal);
+    controller.signal.throwIfAborted();
+    if (!capacity.effective) {
+      unload();
+      throw Error(
+        "Insufficient available memory. Close other apps and try again.",
       );
-      send({ team: save(snapshot) });
     }
+    setWorkers(capacity.effective);
+    checked = performance.now();
+  }
+  try {
+    await discuss(
+      model,
+      controller.signal,
+      team,
+      input,
+      b.target,
+      send,
+      checkpoint,
+      { ...b, adjustPool, webSearch: get("webSearch") === true },
+    );
+    snapshot.messages[team.messages.length].durationMs = Math.round(
+      performance.now() - started,
+    );
+    send({ team: save(snapshot) });
   } catch (err) {
     const stopped = controller.signal.aborted;
     controller.abort();
-    if (snapshot)
+    if (snapshot) {
+      const request = snapshot.messages[team.messages.length];
+      request.durationMs = Math.round(performance.now() - started);
+      request.interruption = stopped ? "Stopped" : err.message;
       send({ team: save(snapshot), warning: stopped ? null : err.message });
-    else send({ error: stopped ? "Stopped" : err.message });
+    } else send({ error: stopped ? "Stopped" : err.message });
   } finally {
     active = null;
     busy = false;

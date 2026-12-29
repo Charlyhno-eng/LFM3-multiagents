@@ -3,3 +3,10 @@ node_modules/
 web/dist/
 *.sqlite*
 *.gguf
+*.db
+*.db-wal
+*.db-shm
+/web/examples/
+/web/data/
+/web/exports/
+lfm3-studio/

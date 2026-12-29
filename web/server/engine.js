@@ -8,7 +8,24 @@ const binary = fileURLToPath(
 );
 const slots = [{}, {}],
   queue = [];
-export const workerCount = slots.length;
+export const maxWorkers = 22;
+export function workerPids() {
+  return slots.flatMap((slot) => (slot.proc?.pid ? [slot.proc.pid] : []));
+}
+export let workerCount = slots.length;
+export function setWorkers(count) {
+  if (!Number.isInteger(count) || count < 1 || count > maxWorkers)
+    throw Error(`Choose 1 to ${maxWorkers} workers.`);
+  if (queue.length || slots.some((s) => s.job))
+    throw Error("Workers still busy.");
+  while (slots.length > count) {
+    const slot = slots.pop();
+    clearTimeout(slot.idle);
+    slot.proc?.kill();
+  }
+  while (slots.length < count) slots.push({});
+  workerCount = count;
+}
 export function unload() {
   for (const slot of slots) {
     slot.proc?.kill();
@@ -48,6 +65,7 @@ function schedule() {
         if (line.startsWith("+")) {
           j.timer.refresh();
           const [rate, hex] = line.slice(1).split(" ");
+          j.rate = Number(rate);
           const chunk = j.decoder.write(Buffer.from(hex || "", "hex"));
           j.text += chunk;
           // The model can reopen a hidden thinking block even in direct mode.
@@ -88,7 +106,7 @@ function schedule() {
         slot.proc = null;
       }, 300000).unref();
       if (error) job.reject(error);
-      else if (limited && job.limit)
+      else if (limited && job.grammar && job.limit)
         job.reject(new Error("Incomplete structured response."));
       else job.resolve({ text: job.text, limited });
       schedule();
@@ -138,6 +156,12 @@ function segment(
   });
 }
 
+// Limit intermediate work so one runaway draft cannot starve the next round.
+// Final answers keep the ordinary continuation behavior.
+export function draft(model, signal, prompt, delta) {
+  return segment(model, signal, prompt, delta, "", 1536);
+}
+
 // Keep the original instructions and recent prose across context windows.
 export async function generate(
   model,
@@ -166,4 +190,14 @@ export async function complete(prompt, read) {
       "\nContinue the unfinished answer exactly where it stopped. Do not repeat the excerpt. Finish naturally. Last excerpt:\n" +
       text.slice(-2400);
   }
+}
+
+export function poolStatus() {
+  return {
+    workers: workerCount,
+    rates: slots.map((s) => (s.job ? (s.job.rate ?? 0) : null)),
+    running: slots.filter((slot) => slot.job).length,
+    loaded: slots.filter((slot) => slot.proc).length,
+    queued: queue.length,
+  };
 }

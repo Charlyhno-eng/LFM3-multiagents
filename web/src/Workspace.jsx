@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { ArrowUp, LoaderCircle, Square, Network, Sparkles } from "lucide-react";
+import { ArrowUp, Square } from "lucide-react";
 import Threads from "./Threads";
-import Robots from "./Robots";
+
 import { stream, post } from "./api";
 
 export default function Workspace({
   team,
+  background,
   replace,
   fail,
   busy,
@@ -15,14 +16,19 @@ export default function Workspace({
   ready,
 }) {
   const [input, type] = useState(""),
+    [mode, setMode] = useState("auto"),
+    [maxRounds, setMax] = useState(8),
     [target, choose] = useState(""),
     [live, display] = useState([]),
     [stage, setStage] = useState(""),
     [brief, setBrief] = useState(""),
-    [view, setView] = useState("summary"),
+    [view, setView] = useState(background?.id === team.id ? "live" : "summary"),
     [active, setActive] = useState([]),
     [queued, queue] = useState(false),
     [stopping, stop] = useState(false);
+  useEffect(() => {
+    if (!background && !busy) setView((v) => (v === "live" ? "summary" : v));
+  }, [background, busy]);
   const token = useRef();
   const controller = useRef();
   useEffect(() => () => controller.current?.abort(), []);
@@ -36,18 +42,16 @@ export default function Workspace({
     e?.preventDefault();
     if (!input.trim() || (queued && busy)) return;
     if (busy) {
-      if (team) queue(true);
+      queue(true);
       return;
     }
     token.current = crypto.randomUUID();
-    if (team) type("");
+    type("");
     const abort = (controller.current = new AbortController());
     lock(true);
     fail("");
-    if (team) {
-      setActive([]);
-      setView("live");
-    }
+    setActive([]);
+    setView("live");
     display([
       {
         agent: "user",
@@ -60,9 +64,11 @@ export default function Workspace({
       const t = await stream(
         {
           token: token.current,
-          action: team ? "chat" : "create",
-          id: team?.id,
-          version: team?.version,
+          action: "chat",
+          mode,
+          maxRounds: mode === "direct" ? undefined : Number(maxRounds),
+          id: team.id,
+          version: team.version,
           input,
           target,
         },
@@ -72,7 +78,6 @@ export default function Workspace({
             setStage(d.stage);
             if (d.active) {
               setActive(d.active);
-              setView("live");
             }
             if (d.brief !== undefined) setBrief(d.brief);
 
@@ -96,13 +101,12 @@ export default function Workspace({
           });
         },
       );
-      if (!team) type("");
-      replace(t);
+      if (!abort.signal.aborted) replace(t);
     } catch (e) {
       queue(false);
       if (!abort.signal.aborted && e.message !== "Stopped") {
         fail(e.message);
-        if (team) type((prev) => prev || input);
+        type((prev) => prev || input);
       }
     } finally {
       setView((current) => (current === "live" ? "summary" : current));
@@ -113,53 +117,81 @@ export default function Workspace({
       lock(false);
     }
   }
+  // Rebuild the live turn from the latest checkpoint after reloading or
+  // switching tabs. Only this turn is streaming, earlier partials stay marked.
+  const start =
+    background?.id === team.id
+      ? team.messages.findLastIndex((m) => m.agent === "user")
+      : -1;
   const form = (
     <form className="composer" onSubmit={run}>
       <textarea
-        aria-label={team ? "Message" : "Goal"}
-        disabled={busy && !team}
+        aria-label="Message"
         readOnly={queued}
         value={input}
         maxLength={1600}
         placeholder={
-          team
-            ? "Message your team…"
-            : "I run a small shop and need help with inventory, sales analysis and accounting…"
+          mode === "deep"
+            ? "Describe your task and success criteria for multiple rounds…"
+            : mode === "auto"
+              ? "Message your team… Simple questions get a direct reply."
+              : "Message your team for a single pass…"
         }
         onChange={(e) => type(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing)
-            run(e);
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            e.currentTarget.form.requestSubmit();
+          }
         }}
       />
-      <div className="flex justify-between items-center gap-2">
-        {team ? (
-          <select
-            disabled={busy}
-            aria-label="Recipient"
-            value={target}
-            onChange={(e) => {
-              choose(e.target.value);
-            }}
-          >
-            <option value="">Auto routing</option>
-            <option value="all">All agents</option>
-            {team.agents.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <span className="auto">
-            <Network />
-            Auto-assign roles
-          </span>
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          disabled={busy}
+          aria-label="Recipient"
+          value={target}
+          onChange={(e) => {
+            choose(e.target.value);
+          }}
+        >
+          <option value="">Auto routing</option>
+          <option value="all">All agents</option>
+          {team.agents.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Work mode"
+          disabled={busy}
+          value={mode}
+          onChange={(e) => setMode(e.target.value)}
+        >
+          <option value="auto">Auto review</option>
+          <option value="deep">Autonomous</option>
+          <option value="direct">Direct</option>
+        </select>
+        {mode !== "direct" && (
+          <label className="row text-slate-300">
+            Max rounds
+            <input
+              aria-label="Max rounds"
+              type="number"
+              min="3"
+              max="100"
+              required
+              disabled={busy}
+              value={maxRounds}
+              onChange={(e) => setMax(e.target.value)}
+              className="w-16 border border-slate-600 rounded p-1"
+            />
+          </label>
         )}
+        <span className="grow" />
         {busy ? (
           <div className="row">
-            {team &&
-              input.trim() &&
+            {input.trim() &&
               (queued ? (
                 <button type="button" onClick={() => queue(false)}>
                   Unqueue
@@ -176,11 +208,13 @@ export default function Workspace({
                 e.preventDefault();
                 queue(false);
                 stop(true);
-                if (!team) controller.current.abort();
-                else
-                  post("stop", { token: token.current }).catch(() =>
-                    controller.current.abort(),
+
+                post("stop", { token: token.current }).catch(() => {
+                  stop(false);
+                  fail(
+                    "Stop request failed. The server may still be working. Try again.",
                   );
+                });
               }}
             >
               <Square size={14} />
@@ -189,8 +223,7 @@ export default function Workspace({
           </div>
         ) : ready ? (
           <button className="primary" disabled={!input.trim()}>
-            {team ? "Send" : "Create team"}
-            {team ? <ArrowUp /> : <Sparkles />}
+            Send <ArrowUp />
           </button>
         ) : (
           <Link to="/settings" className="primary">
@@ -200,26 +233,46 @@ export default function Workspace({
       </div>
     </form>
   );
-  if (!team)
-    return (
-      <section className="home">
-        <Robots />
-        <h1>Build your agent team</h1>
-        <p className="subtitle">
-          Describe your goal and LFM3 will assign the right roles.
-        </p>
-        {form}
-        {busy && (
-          <p className="row justify-center mt-8 text-violet-700">
-            <LoaderCircle className="animate-spin" />
-            LFM3 is assigning roles…
-          </p>
-        )}
-      </section>
-    );
   return (
     <Threads
-      {...{ team, live, active, stage, busy, edit, form, view, setView }}
+      {...{ edit, view, setView }}
+      team={
+        start < 0 ? team : { ...team, messages: team.messages.slice(0, start) }
+      }
+      live={
+        start < 0
+          ? live
+          : team.messages
+              .slice(start)
+              .map((m) => ({ ...m, streaming: true, done: !m.partial }))
+      }
+      active={start >= 0 ? background.speakers || [] : active}
+      busy={busy || start >= 0}
+      readOnly={busy || !!background}
+      stage={start >= 0 ? background.stage : stage}
+      form={
+        background && start < 0 ? (
+          <Link to={"/team/" + background.id} className="row">
+            Another team is working · Open run
+          </Link>
+        ) : background ? (
+          <div className="row justify-between">
+            {background.stage || "Working…"}
+            <button
+              className="primary"
+              onClick={() =>
+                post("stop", { token: background.token }).catch((e) =>
+                  fail(e.message),
+                )
+              }
+            >
+              Stop
+            </button>
+          </div>
+        ) : (
+          form
+        )
+      }
       brief={brief || team.brief}
     />
   );

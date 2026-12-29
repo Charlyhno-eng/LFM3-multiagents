@@ -25,6 +25,8 @@ test(
         question,
         "",
         () => {},
+        undefined,
+        { mode: "direct" },
       );
       const turn = result.messages.slice(team.messages.length);
       Object.assign(team, result);

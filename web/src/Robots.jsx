@@ -67,54 +67,31 @@ export function Avatar({ i = 0 }) {
     </svg>
   );
 }
-export default function Robots() {
+
+export function Crew() {
   return (
-    <svg
-      className="w-[345px] max-w-full mx-auto"
-      viewBox="0 0 360 148"
-      aria-hidden="true"
-    >
-      <defs>
-        <radialGradient id="shadow">
-          <stop stopColor="#675295" stopOpacity=".23" />
-          <stop offset="1" stopColor="#826dbd" stopOpacity="0" />
-        </radialGradient>
-      </defs>
-      <path
-        d="M60 94 Q104 22 180 65 Q256 22 300 94"
-        fill="none"
-        stroke="#afa3ef"
-        strokeDasharray="3 6"
-        strokeLinecap="round"
-        strokeWidth="2"
-      />
-      {[57, 180, 303].map((x) => (
+    <svg className="crew" aria-hidden="true" viewBox="0 0 260 126">
+      <g fill="none" stroke="#ad95ff" strokeOpacity=".35" strokeDasharray="3 5">
         <ellipse
-          key={x}
-          cx={x}
-          cy={x === 180 ? 123 : 134}
-          rx={x === 180 ? 52 : 37}
-          ry="7"
-          fill="url(#shadow)"
+          cx="130"
+          cy="68"
+          rx="125"
+          ry="38"
+          transform="rotate(-11 130 68)"
         />
-      ))}
-      <Bot x={57} y={93} i={1} s={0.72} angle={-11} />
-      <Bot x={303} y={93} i={2} s={0.72} angle={11} />
-      <Bot x={180} y={66} i={0} s={1.07} />
-      {[
-        [92, 23, 1],
-        [259, 103, 0.6],
-        [332, 45, 0.8],
-        [109, 115, 0.55],
-        [234, 21, 0.55],
-      ].map(([x, y, s]) => (
-        <path
-          key={x}
-          transform={`translate(${x} ${y}) scale(${s})`}
-          d="M0 -10 Q1 -1 9 0 Q1 1 0 10 Q-1 1 -9 0 Q-1 -1 0 -10"
-          fill="#9a80ff"
+        <ellipse
+          cx="130"
+          cy="68"
+          rx="110"
+          ry="44"
+          transform="rotate(13 130 68)"
         />
-      ))}
+      </g>
+      <path fill="#94efdf" d="M37 18l2 7 7 2-7 2-2 7-2-7-7-2 7-2Z" />
+      <path fill="#d9caff" d="M220 8l2 9 9 2-9 2-2 9-2-9-9-2 9-2Z" />
+      <Bot x={55} y={80} i={1} s={0.59} angle={-14} />
+      <Bot x={204} y={76} i={2} s={0.63} angle={14} />
+      <Bot x={129} y={58} i={0} s={0.96} />
     </svg>
   );
 }

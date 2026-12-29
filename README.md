@@ -1,3 +1,5 @@
+![LFM3 Multi-Agents](docs/banner.svg)
+
 # LFM3 Multi-Agents
 
 Build and run local AI teams on a Linux CPU with LFM3. Requires Node.js 24, npm, CMake 3.22+ and a C/C++ toolchain.

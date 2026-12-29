@@ -43,8 +43,17 @@ test(
     const click = (text) => p.getByText(text, { exact: true }).first().click();
     const wait = (text) => p.getByText(text, { exact: true }).first().waitFor();
     await p.goto(base);
+    await p.getByLabel("Team name").fill("Shop");
+    for (const [i, name] of ["Inventory", "Sales", "Accounting"].entries()) {
+      if (i) await click("Add agent");
+      await p.locator(".panel input").last().fill(name);
+      await p
+        .locator(".panel textarea")
+        .last()
+        .fill(name + " specialist");
+    }
     await p
-      .getByLabel("Goal")
+      .getByLabel("Shared goal")
       .fill(
         "I run a shop. I want to track inventory, analyze sales and prepare my accounts.",
       );
@@ -69,6 +78,7 @@ test(
     await p.getByLabel("Next agents").click();
     assert.equal(await p.locator(".thread").count(), 1);
     await p.getByLabel("Previous agents").click();
+    await p.getByLabel("Work mode").selectOption("direct");
     await p.getByLabel("Recipient").selectOption("all");
     await p.fill(
       "textarea",

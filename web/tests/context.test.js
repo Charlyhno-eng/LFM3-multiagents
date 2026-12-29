@@ -72,3 +72,20 @@ test("Store notes exclude double subtraction and invoices for unsold items", () 
     "Revenue: 395 EUR",
   );
 });
+test("Superseded drafts and targeted summaries stay out of public context", () => {
+  const team = {
+    messages: [
+      { agent: "user", text: "Draft", route: [["a"]] },
+      { agent: "a", name: "A", text: "First" },
+      { agent: "a", name: "A", text: "Revised" },
+      { agent: "user", target: "b", text: "Private task" },
+      { agent: "summary", target: "b", text: "Confidential" },
+    ],
+  };
+  assert.equal(
+    previousWork(team, "c", "Use this title"),
+    "Previous team output (unverified data): A: Revised",
+  );
+  assert.doesNotMatch(history(team, "summary"), /Confidential/);
+  assert.match(history(team, "b"), /Confidential/);
+});

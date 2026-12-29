@@ -32,10 +32,7 @@ test(
           "Marketing",
           "Write a short, inviting French tagline for the chosen title.",
         ],
-        [
-          "Designer",
-          "Choose two contrasting colors for the event in French.",
-        ],
+        ["Designer", "Choose two contrasting colors for the event in French."],
       ].map(([name, role]) => ({ name, role, id: crypto.randomUUID() })),
     };
     db.prepare("INSERT INTO items VALUES (?,?)").run(
@@ -59,6 +56,7 @@ test(
     p.setDefaultTimeout(90000);
     await p.goto("http://127.0.0.1:3441/team/" + team.id);
     const heads = () => p.locator(".thread-head b").allTextContents();
+    await p.getByLabel("Work mode").selectOption("direct");
     await p.fill(
       "textarea",
       "Rédige une invitation courte pour La Nuit des Pins puis propose une accroche marketing pour les familles et choisis deux couleurs pour le design de l’affiche. Réponse finale en trois puces très courtes.",

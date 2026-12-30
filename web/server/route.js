@@ -3,6 +3,11 @@ import { generate } from "./engine.js";
 const concepts = [
   "stock stocks inventory inventaire supply restock reorder replenishment reapprovisionner reassort",
   "sales vente ventes revenue chiffre commercial",
+  "devis remise remises prix ht montant montants tarif tarifs marge marges calcul calcule",
+  "courriel mail email message messages rediger reponse",
+  "procedures procedure regle regles retour retours retourner garantie garanties",
+  "planification planning action actions echeance echeances responsable responsables",
+  "reunion reunions decisions decision compte rendu",
   "accounting accounts comptabilite comptable invoice invoices facture factures payable",
   "developer programmer developpeur code coding function fonction javascript python implementation implement fix debug corrige",
   "testing tests test tester qa bug validation",
@@ -119,7 +124,7 @@ export async function route(model, signal, team, question, target) {
     .filter((s) => s.trim())
     .slice(0, 4)) {
     const group = [];
-    const list = step.split(/[,/]+/).filter((x) => x.trim());
+    const list = step.split(/(?<!\d)[,/]+|[,/]+(?!\d)/).filter((x) => x.trim());
     const separate =
       list.length > 1 &&
       list.every((x) => match(agents, x) || / (?:et|and) /i.test(x));

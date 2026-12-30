@@ -39,6 +39,9 @@ test(
       team.id,
       JSON.stringify(team),
     );
+    // The test requires two simultaneous speakers. Auto can legitimately
+    // select one worker when other inference jobs are using the CPU.
+    db.prepare("INSERT INTO items VALUES (?,?)").run("workers", "2");
     db.close();
     const server = spawn(process.execPath, ["server/index.js"], {
       env: { ...process.env, LFM_DATA: dir, PORT: "3441" },

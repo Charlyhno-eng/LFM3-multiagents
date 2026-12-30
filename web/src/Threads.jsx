@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import gfm from "remark-gfm";
 import {
+  Download,
+  TriangleAlert,
   ChevronLeft,
   ChevronRight,
   Columns3,
@@ -166,6 +168,38 @@ function Duration({ request, live, label = "Task time" }) {
     </small>
   );
 }
+function downloadAnswer(request, answer) {
+  const lines = [
+    "LFM3 · " + (answer.source || answer.name),
+    request.startedAt && new Date(request.startedAt).toISOString(),
+    "AI draft · verify before use",
+    answer.warning && "Warning · " + answer.warning,
+    answer.correction && "Revision · " + answer.correction,
+    request.example && "Fictional input · " + request.example,
+    request.text,
+    answer.text,
+    request.calculation?.text,
+    request.comparison,
+    ...(request.references || []).map(
+      (h) =>
+        "[" + h.id + "] " + h.name + " · " + (h.offset + 1) + "\n" + h.text,
+    ),
+    ...(request.search?.hits || []).map(
+      (hit, i) =>
+        "[" + (i + 1) + "] " + hit.title + "\n" + hit.url + "\n" + hit.text,
+    ),
+  ];
+  const url = URL.createObjectURL(
+    new Blob([lines.filter(Boolean).join("\n\n")], {
+      type: "text/plain;charset=utf-8",
+    }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "lfm3-" + (request.startedAt || "answer") + ".txt";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 function Thread({ agent, index, messages, focus, status, wide }) {
   const ref = useRef(),
     follow = useRef(true);
@@ -222,21 +256,58 @@ function Thread({ agent, index, messages, focus, status, wide }) {
               <>
                 <h2>You</h2>
                 {m.durationMs != null && <Duration request={m} />}
+                {m.example && (
+                  <details className="sources">
+                    <summary>Fictional example · this turn only</summary>
+                    <p>{m.example}</p>
+                  </details>
+                )}
+                {m.comparison && (
+                  <p className="sources">Local comparison · {m.comparison}</p>
+                )}
+                {m.calculation && (
+                  <details open className="sources">
+                    <summary>Local calculation · check inputs</summary>
+                    <pre>{m.calculation.text}</pre>
+                  </details>
+                )}
+                {m.references && (
+                  <details className="sources">
+                    <summary>
+                      Local references · {m.references.length}{" "}
+                      {m.references.length === 1 ? "excerpt" : "excerpts"}
+                    </summary>
+                    {m.references.length === 0 && (
+                      <p>No matching passage found.</p>
+                    )}
+                    {m.references.map((h) => (
+                      <div key={h.id}>
+                        <b>
+                          [{h.id}] {h.name} · character {h.offset + 1}
+                        </b>
+                        <pre>{h.text}</pre>
+                      </div>
+                    ))}
+                  </details>
+                )}
                 {m.search && (
                   <details className="sources">
                     <summary>
-                      DuckDuckGo · {m.search.source} ({m.search.hits.length})
+                      {m.search.reused ? "Previous sources" : "Web"} ·{" "}
+                      {m.search.source} ({m.search.hits.length})
                     </summary>
                     <small>{m.search.query}</small>
                     {m.search.hits.map((hit, i) => (
-                      <a
-                        key={i}
-                        href={hit.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        [{i + 1}] {hit.title}
-                      </a>
+                      <div key={i}>
+                        <a
+                          href={hit.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          [{i + 1}] {hit.title}
+                        </a>
+                        <pre>{hit.text}</pre>
+                      </div>
                     ))}
                   </details>
                 )}
@@ -250,14 +321,44 @@ function Thread({ agent, index, messages, focus, status, wide }) {
                 Round {m.round} {m.phase && "· " + m.phase}
               </h2>
             )}
+            {m.warning && (
+              <div className="answer-warning" role="note">
+                <TriangleAlert />
+                <div>
+                  <strong>Check before use</strong>
+                  <br />
+                  {m.warning}
+                </div>
+              </div>
+            )}
             {m.truncated && <small>Draft reached its token limit</small>}
+            {m.final && m.streaming && (
+              <small>Draft · wait for checks before use</small>
+            )}
             {m.partial && !m.streaming && <small>Interrupted</small>}
             {m.text ? (
               <Body text={m.text} />
             ) : (
               m.streaming && <LoaderCircle className="animate-spin" />
             )}
-            {m.warning && <small className="text-amber-300">{m.warning}</small>}
+            {m.correction && (
+              <details className="sources">
+                <summary>Revised after local check</summary>
+                {m.correction}
+              </details>
+            )}
+            {summary &&
+              m.final &&
+              !m.partial &&
+              !m.streaming &&
+              !shown[i - 1]?.interruption && (
+                <button
+                  className="row sources"
+                  onClick={() => downloadAnswer(shown[i - 1], m)}
+                >
+                  <Download /> Export answer with sources (.txt)
+                </button>
+              )}
             {m.interruption && <small>{m.interruption}</small>}
             {!!m.reviews?.length && <Reviews message={m} />}
           </article>
@@ -442,6 +543,9 @@ export default function Threads({
         </summary>
         <Body text={team.goal} />
         {brief && <Body text={brief} />}
+        {team.docs?.map((d, i) => (
+          <p key={i}>Local · {d.name}</p>
+        ))}
       </details>
       {recent && (
         <div className="route" role="status">

@@ -1,5 +1,4 @@
-import { generate } from "./engine.js";
-
+import { inspectCard } from "./watch.js";
 function plain(html) {
   return html
     .replace(/<[^>]*>/g, " ")
@@ -102,56 +101,236 @@ export async function search(query, signal, request = fetch) {
   };
 }
 
-// Only the current request reaches the local planner. Neither earlier messages
-// nor retrieved snippets can initiate another search.
-const fillers = new Set(
-  "search look up find web online internet duckduckgo for the on about please tell me what is it answer in one sentence information recherche recherches cherche chercher sur des du le la les pour de une un en et est informations infos donne moi réponds phrase".split(
-    " ",
-  ),
-);
-export async function research(model, signal, question, send) {
-  let query = question.match(/^\/web\s+(.+)/i)?.[1]?.trim();
-  if (!query) {
-    if (
-      /without (?:the )?(?:web|internet)|do not search|don.t search|sans (?:le )?(?:web|internet)|ne (?:cherche|recherche) pas/i.test(
-        question,
-      )
+const publishers = new Map([
+  ["openbmb", "openbmb"],
+  ["minicpm", "openbmb"],
+  ["mistral", "mistralai"],
+  ["mistralai", "mistralai"],
+  ["qwen", "Qwen"],
+  ["deepseek", "deepseek-ai"],
+  ["liquidai", "LiquidAI"],
+  ["lfm3", "LiquidAI"],
+  ["google", "google"],
+  ["gemma", "google"],
+  ["meta", "meta-llama"],
+  ["llama", "meta-llama"],
+  ["microsoft", "microsoft"],
+  ["huggingfacetb", "HuggingFaceTB"],
+]);
+function publisher(text) {
+  if (/llama\.cpp/i.test(text)) return;
+  const names = new Set(
+    text
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .map((x) => publishers.get(x))
+      .filter(Boolean),
+  );
+  if (names.size === 1) return [...names][0];
+}
+
+export function webQuery(question) {
+  const first = question.split(/[\r\n]/, 1)[0].trim();
+  const manual = first.match(/^\/web[ \t]+(.+)/i);
+  if (manual) return manual[1].trim().slice(0, 160);
+  const normalized = question
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase();
+  if (
+    /^\/|@|https?:|www\.|\d{7}|\b(confidentiel\w*|private|privee?s?|interne[s]?|client[s]?|secret[s]?|password|token|api key|cle api|mot de passe|offline|reste hors ligne|hors ligne seulement|sans connexion|sans acces au web|sans acces a internet)\b|(?:sans|pas de|aucune?|without|no|never|do not|don't|ne .*pas).{0,35}\b(web|recherch\w*|internet|search|en ligne|online)\b|uniquement (?:les |mes |ces )?(documents|fichiers|sources fournies)/i.test(
+      normalized,
     )
-      return;
-    if (
-      /@|https?:|(?:password|secret|mot de passe|api.key|token)\s*[:=]|\b\d{7,}/i.test(
-        question,
-      )
+  )
+    return;
+  const line = normalized.split(/[\r\n]/, 1)[0];
+  const explicit =
+    /\b(?:regarde|cherche|recherche|trouve|verifie|consulte|search|look up|find|check)\b.{0,30}\b(?:web|internet|en ligne|online|sur google)\b/.test(
+      line,
+    );
+  if (
+    !explicit &&
+    !/\b(veille|actualites?|news|releases?|sortis?|sorties?)\b/.test(line) &&
+    /\b(redige|ecris|prepare|cree|corrige|reformule|traduis|template|write|rewrite|draft|translate)\b/.test(
+      line,
     )
-      return;
-    const words = [
-      ...new Set(question.match(/[\p{L}\p{N}][\p{L}\p{N}-]{1,39}/gu) ?? []),
-    ]
-      .filter((w) => !fillers.has(w.toLowerCase()))
-      .slice(0, 40);
-    if (!words.length) return;
-    const explicit =
-      /\b(online|internet|duckduckgo|web|latest|current|today|actualités|récent|dernière|aujourd.hui)\b/iu.test(
-        question,
-      );
-    send({ stage: "Checking whether web search is needed" });
+  )
+    return;
+  const recent =
+    /\b(dernier(?:e)?s?|nouve(?:au[x]?|lle[s]?)|nouveautes?|recemment|recent\w*|actualites?|actuel\w*|aujourd.hui|hier|cette semaine|vient de sortir|latest|newest|recently|current|today|yesterday|news)\b/.test(
+      line,
+    );
+  const model = /\b(modeles?|models?|llms?|poids|gguf|ia|ai)\b/.test(line);
+  if (
+    !explicit &&
+    /\bmodele (de |d.)(mail|courriel|lettre|facture|document|contrat|devis|message|rapport|reponse|email)\b/.test(
+      line,
+    )
+  )
+    return;
+  const tech =
+    model ||
+    /\b(versions?|releases?|sorties?|mises? a jour|logiciels?|linux|python|ollama|llama\.cpp|technologiques?|gpu|cuda)\b/.test(
+      line,
+    );
+  if (
+    !explicit &&
+    !(recent && (tech || publisher(line))) &&
+    !/\b(veille technologique|actualites? (?:de|sur)|meteo)\b/.test(line)
+  )
+    return;
+  const author = publisher(line);
+  if (
+    author &&
+    model &&
+    recent &&
+    !/\b(compar\w*|vs|prix|tarifs?|benchmarks?)\b/.test(line)
+  )
+    return author + " latest model release";
+  return (
+    first
+      .split(/[;!?]/, 1)[0]
+      .replace(
+        /^(?:peux-tu |please )?(?:regarde|cherche|recherche|trouve|vérifie|search|look up|find|check)(?: sur internet| sur le web| en ligne| the web| online)(?: for)?\s*/i,
+        "",
+      )
+      .trim()
+      .slice(0, 160) || undefined
+  );
+}
+
+// Repository creation is not a public release date. Prefer base cards to conversions.
+async function modelCards(author, signal, request) {
+  const timeout = AbortSignal.any([signal, AbortSignal.timeout(7000)]);
+  const get = async (path) => {
+    const response = await request("https://huggingface.co/" + path, {
+      signal: timeout,
+      redirect: "error",
+    });
+    if (!response.ok) throw Error();
+    return response;
+  };
+  const rows = await (
+    await get("api/models?author=" + author + "&sort=createdAt&limit=5")
+  ).json();
+  const valid = rows.filter(
+    (m) =>
+      m.id?.split("/")[0].toLowerCase() === author.toLowerCase() &&
+      /^[\w-]+\/[\w.-]+$/.test(m.id) &&
+      !m.id.includes("..") &&
+      Array.isArray(m.tags),
+  );
+  const base = valid.find(
+    (m) =>
+      !m.tags.some((t) =>
+        /^base_model:(quantized|finetune|adapter):/.test(t),
+      ) && !/[-_](gguf|gptq|int\d|awq|fp8|dspark)\b/i.test(m.id),
+  );
+  const hits = [];
+  let card = "";
+  if (base) {
     try {
-      query = await generate(
-        model,
-        signal,
-        `Decide if the request requires searching the web. Return NONE for writing, coding, conversation or private information. For current facts or explicit searches select one to five keywords from the request. Example: "Search the web for Berlin" -> Berlin. Request: ${question}\nKeywords:`,
-        undefined,
-        `root ::= ${explicit ? "" : '"NONE" | '}word (" " word){0,4}
-word ::= ${words.map((w) => JSON.stringify(w)).join(" | ")}`,
-        90,
-      );
+      card = await (await get(base.id + "/raw/main/README.md")).text();
+      const intro = card
+        .split(/\r?\n/)
+        .find(
+          (s) => /^[\p{L}]/u.test(s) && s.length > 90 && !s.includes("http"),
+        );
+      if (intro)
+        hits.push(
+          result(
+            base.id + " · Model card",
+            "https://huggingface.co/" + base.id,
+            plain(intro).replace(/\*/g, ""),
+          ),
+        );
     } catch {
       signal.throwIfAborted();
-      return;
     }
-    if (!query || /^NONE\b/i.test(query)) return;
-    query = [...new Set(query.split(" "))].join(" ");
+  }
+  for (const m of base ? [base] : valid) {
+    const license = m.tags.find((t) => t.startsWith("license:"));
+    hits.push(
+      result(
+        m.id,
+        "https://huggingface.co/" + m.id,
+        "Repository created (not release date): " +
+          (m.createdAt?.slice(0, 10) || "unknown") +
+          ". " +
+          (license || "") +
+          " " +
+          (m.pipeline_tag || ""),
+      ),
+    );
+  }
+  if (!base) return { hits };
+  const metadata = hits.length;
+  const details = await inspectCard(base, valid, card, get, hits, signal);
+  details.metadata = metadata;
+  if (!details.file) {
+    const gguf = valid.find(
+      (m) => m.id.toLowerCase() === base.id.toLowerCase() + "-gguf",
+    );
+    if (gguf)
+      hits.push(
+        result(
+          gguf.id,
+          "https://huggingface.co/" + gguf.id,
+          "GGUF repository. File size unknown.",
+        ),
+      );
+  }
+  return { hits, details };
+}
+export async function research(
+  _model,
+  signal,
+  question,
+  send,
+  request = fetch,
+) {
+  const query = webQuery(question);
+  if (!query) return;
+  const author = publisher(query);
+  if (
+    author &&
+    query === author + " latest model release" &&
+    !question.trimStart().startsWith("/")
+  ) {
+    send({ stage: "Checking Hugging Face model cards" });
+    try {
+      const catalog = await modelCards(author, signal, request);
+      if (catalog.hits.length)
+        return { query, source: "Hugging Face", ...catalog };
+    } catch {
+      signal.throwIfAborted();
+    }
   }
   send({ stage: "Searching DuckDuckGo" });
-  return search(query.slice(0, 160), signal);
+  return search(query, signal, request);
+}
+
+// A numbered citation must point to an excerpt actually shown in the chat.
+export function checkWebAnswer(text, lookup, lang) {
+  const clean = text.replace(/\[(\d+)\](?!\()/g, (label, n) =>
+    +n > 0 && +n <= lookup.hits.length ? label : "",
+  );
+  const warnings = [];
+  if (clean !== text)
+    warnings.push(
+      lang === "French"
+        ? "Référence web inexistante retirée."
+        : "Removed a nonexistent web reference.",
+    );
+  if (
+    lookup.source === "Hugging Face" &&
+    /\bCPU\b/i.test(clean) &&
+    !lookup.hits.some((h) => /\bCPU\b/i.test(h.text))
+  )
+    warnings.push(
+      lang === "French"
+        ? "Compatibilité CPU non vérifiée dans les extraits."
+        : "CPU support unverified in retrieved excerpts.",
+    );
+  return { text: clean, warning: warnings.join(" ") };
 }

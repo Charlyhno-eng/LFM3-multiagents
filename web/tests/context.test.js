@@ -89,3 +89,11 @@ test("Superseded drafts and targeted summaries stay out of public context", () =
   assert.doesNotMatch(history(team, "summary"), /Confidential/);
   assert.match(history(team, "b"), /Confidential/);
 });
+
+test("legacy unsolicited model comparisons stay out of agent memory", () => {
+  const request = { agent: "user", text: "Analyse ce modèle" };
+  const chat = { messages: [request, { agent: "a", text: "Comparaison avec LFM3" }] };
+  assert.doesNotMatch(history(chat, "a"), /LFM3/);
+  request.text = "Compare avec LFM3";
+  assert.match(history(chat, "a"), /Comparaison avec LFM3/);
+});

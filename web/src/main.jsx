@@ -183,6 +183,7 @@ function App() {
                     {[t, ...(t.chats || [])].map((c) => {
                       const title =
                         c.messages.find((m) => m.agent === "user")?.text ||
+                        c.docs?.[0]?.name ||
                         "New conversation";
                       return (
                         <button

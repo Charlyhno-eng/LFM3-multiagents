@@ -1,3 +1,4 @@
+import { templates } from "./templates";
 import React, { useState } from "react";
 import { Link } from "react-router";
 import {
@@ -20,6 +21,9 @@ export default function Editor({ team, edit, disabled }) {
           agents: [{ id: crypto.randomUUID(), name: "", role: "" }],
         },
   );
+  const [problem, setProblem] = useState("");
+  const [reading, setReading] = useState(false);
+  const docs = draft.docs || [];
   const update = (patch) => set({ ...draft, ...patch });
   function input(key, title, max, a = draft) {
     const Tag = key === "name" ? "input" : "textarea";
@@ -46,7 +50,6 @@ export default function Editor({ team, edit, disabled }) {
                 : "",
             )
           }
-
           required={key !== "brief"}
           maxLength={max}
           value={a[key]}
@@ -69,6 +72,7 @@ export default function Editor({ team, edit, disabled }) {
       className="page builder"
       onSubmit={(e) => {
         e.preventDefault();
+        if (reading) return;
         edit(team ? "update" : "create", draft);
       }}
     >
@@ -90,6 +94,35 @@ export default function Editor({ team, edit, disabled }) {
           <Target />
           Team overview
         </h2>
+        {!team &&
+          !draft.name &&
+          !draft.goal &&
+          draft.agents.length === 1 &&
+          !draft.agents[0].name &&
+          !draft.agents[0].role && (
+            <div className="flex flex-wrap gap-2 mt-3">
+              {templates.map(({ name, goal, roles }) => (
+                <button
+                  type="button"
+                  className="secondary"
+                  key={name}
+                  onClick={() =>
+                    update({
+                      name,
+                      goal,
+                      agents: roles.map(([name, role]) => ({
+                        id: crypto.randomUUID(),
+                        name,
+                        role,
+                      })),
+                    })
+                  }
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          )}
         {input("name", "Team name", 60)}
         {input("goal", "Shared goal", 1600)}
         {team && (
@@ -101,6 +134,84 @@ export default function Editor({ team, edit, disabled }) {
             </small>
           </>
         )}
+        <div className="references">
+          <h3>Local references · {docs.length}/8</h3>
+          <small>
+            Shared by agents in this chat only. Add trusted text files (96 KB
+            total). Changes reset working memory. Earlier excerpts remain in
+            history.
+          </small>
+          {docs.map((d, i) => (
+            <div className="row" key={i}>
+              <details>
+                <summary>{d.name}</summary>
+                <pre>{d.text}</pre>
+              </details>
+              <button
+                type="button"
+                className="ml-auto danger"
+                disabled={reading}
+                aria-label={"Remove " + d.name}
+                onClick={() => {
+                  setProblem("");
+                  update({ docs: docs.filter((_, j) => i !== j) });
+                }}
+              >
+                <Trash2 />
+              </button>
+            </div>
+          ))}
+          <label className="secondary">
+            Add TXT or Markdown
+            <input
+              type="file"
+              className="sr-only"
+              multiple
+              accept=".txt,.md"
+              disabled={reading || docs.length >= 8}
+              onChange={async (e) => {
+                const files = Array.from(e.target.files);
+                e.target.value = "";
+                setReading(true);
+                setProblem("");
+                try {
+                  if (
+                    files.length + docs.length > 8 ||
+                    files.reduce((n, f) => n + f.size, 0) +
+                      docs.reduce(
+                        (n, d) => n + new TextEncoder().encode(d.text).length,
+                        0,
+                      ) >
+                      96000
+                  )
+                    throw Error();
+                  const extra = await Promise.all(
+                    files.map(async (file) => {
+                      const text = new TextDecoder("utf-8", {
+                        fatal: true,
+                      }).decode(await file.arrayBuffer());
+                      if (
+                        !/\.(md|txt)$/i.test(file.name) ||
+                        !text.trim() ||
+                        text.includes("\0")
+                      )
+                        throw Error();
+                      return { name: file.name, text };
+                    }),
+                  );
+                  set((prev) => ({ ...prev, docs: [...docs, ...extra] }));
+                } catch {
+                  setProblem(
+                    "Import failed. Choose up to eight non-empty UTF-8 .txt or .md files, 96 KB total.",
+                  );
+                } finally {
+                  setReading(false);
+                }
+              }}
+            />
+          </label>
+          {problem && <p role="alert">{problem}</p>}
+        </div>
       </section>
       <h2 className="section-title">
         <Users />
@@ -157,7 +268,7 @@ export default function Editor({ team, edit, disabled }) {
               Delete team
             </button>
           )}
-          <button disabled={disabled} className="primary">
+          <button disabled={disabled || reading} className="primary">
             {team ? "Save" : "Create team"} <ArrowRight />
           </button>
         </div>

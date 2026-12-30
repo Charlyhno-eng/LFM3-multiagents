@@ -66,3 +66,106 @@ test("Skip automatic planning for private details and explicit offline requests"
     assert.equal(planned, false);
   }
 });
+
+import { webQuery } from "../server/search.js";
+const watch =
+  "Regarde le dernier modèle sorti par OpenBmB et dis-moi ce que t'en penses.";
+test("Automatic search covers model releases, current versions and ordinary requests", () => {
+  assert.ok(webQuery("Prépare une veille technologique sur les LLM"));
+  assert.equal(webQuery(watch), "openbmb latest model release");
+  assert.equal(
+    webQuery("Quel modèle de Qwen est sorti hier ?"),
+    "Qwen latest model release",
+  );
+  assert.match(
+    webQuery("What is the latest version of llama.cpp?"),
+    /llama\.cpp/,
+  );
+  assert.equal(
+    webQuery("Recherche sur internet Vulkan\nNotes de dossier"),
+    "Vulkan",
+  );
+  for (const q of [
+    "Explique les LLM",
+    "Rédige un nouveau modèle de courrier",
+    "Dernier modèle de facture",
+    "La dernière facture du client",
+    "Dernier modèle OpenBMB sans internet",
+    watch + "\nNe cherche pas sur le web",
+    "Latest model for a@b.com",
+    "Recherche sur internet le projet confidentiel",
+  ])
+    assert.equal(webQuery(q), undefined, q);
+});
+test("Model watch fetches public publisher metadata and base card before conversions", async () => {
+  const urls = [];
+  const data = await research(
+    null,
+    new AbortController().signal,
+    watch,
+    () => {},
+    async (url) => {
+      urls.push(url);
+      return urls.length === 1
+        ? Response.json([
+            { id: "openbmb/V-gguf", tags: [] },
+            {
+              id: "openbmb/V",
+              tags: ["license:apache-2.0"],
+              createdAt: "2026-01-02",
+            },
+            { id: "evil/V", tags: [] },
+          ])
+        : new Response(
+            "A model card describing a new model with a long paragraph about useful features and local inference.",
+          );
+    },
+  );
+  assert.equal(data.source, "Hugging Face");
+  assert.equal(data.hits.length, 3);
+  assert.match(data.hits[1].text, /apache-2.0/);
+  assert.equal(urls[1], "https://huggingface.co/openbmb/V/raw/main/README.md");
+  assert.equal(new URL(urls[0]).searchParams.get("author"), "openbmb");
+});
+test("Empty model catalog falls back to web search without sharing the full request", async () => {
+  const urls = [];
+  const data = await research(
+    null,
+    new AbortController().signal,
+    watch,
+    () => {},
+    async (url) => {
+      urls.push(url);
+      return urls.length === 1
+        ? Response.json([])
+        : new Response(
+            '<a class="result__a" href="https://example.org/">Model</a><a class="result__snippet">Description</a>',
+          );
+    },
+  );
+  assert.equal(data.hits.length, 1);
+  assert.equal(
+    new URL(urls[1]).searchParams.get("q"),
+    "openbmb latest model release",
+  );
+});
+import { checkWebAnswer } from "../server/search.js";
+test("Remove unknown web citations and flag unsupported CPU claims", () => {
+  const result = checkWebAnswer(
+    "Compatible CPU [1][7].",
+    { source: "Hugging Face", hits: [{ text: "GGUF" }] },
+    "French",
+  );
+  assert.equal(result.text, "Compatible CPU [1].");
+  assert.match(result.warning, /CPU/);
+});
+
+test("French web requests and recently released models", () => {
+  assert.equal(webQuery("Regarde sur internet Vulkan"), "Vulkan");
+  assert.equal(
+    webQuery("Regarde sur internet et vois ce que tu peux trouver concernant le modèle de OpenBMB, ils ont sorti un récemment, j'aimerais que tu me donnes toutes les specs techniques en lien avec ce modèle."),
+    "openbmb latest model release",
+  );
+  assert.equal(webQuery("Quel modèle de Qwen est sorti récemment ?"), "Qwen latest model release");
+  assert.equal(webQuery("Regarde sur internet ce dossier confidentiel"), undefined);
+});

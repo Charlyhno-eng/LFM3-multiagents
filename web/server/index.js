@@ -1,3 +1,4 @@
+import { documents } from "./references.js";
 import { resources } from "./resources.js";
 import express from "express";
 import { DatabaseSync } from "node:sqlite";
@@ -99,7 +100,8 @@ app.get("/api/state", (_, res) =>
       speakers: active.speakers,
     },
     workers: preference,
-    webSearch: get("webSearch") === true,
+    webSearch: [true, "auto"].includes(get("webSearch")),
+    autoSearch: get("webSearch") === "auto",
     model,
     ready: !!valid(model),
     teams: db
@@ -118,10 +120,11 @@ app.post("/api/workers", (req, res) => {
   res.json({ workers: preference });
 });
 app.post("/api/modules", (req, res) => {
-  const { webSearch } = req.body;
-  if (typeof webSearch !== "boolean") throw Error("Invalid setting");
-  put("webSearch", webSearch);
-  res.json({ webSearch });
+  const { webSearch, autoSearch = false } = req.body;
+  if (typeof webSearch !== "boolean" || typeof autoSearch !== "boolean")
+    throw Error("Invalid setting");
+  put("webSearch", webSearch && autoSearch ? "auto" : webSearch);
+  res.json({ webSearch, autoSearch: webSearch && autoSearch });
 });
 app.post("/api/model", (req, res) => {
   const path = resolve(field(req.body.path, 4096).replace(/^~\//, home + "/"));
@@ -153,7 +156,13 @@ app.post("/api/edit", (req, res) => {
     return res.json({});
   }
   if (["newChat", "openChat", "deleteChat"].includes(b.action)) {
-    const { chatId = t.id, messages, brief = "", contextStart = 0 } = t;
+    const {
+      chatId = t.id,
+      messages,
+      brief = "",
+      docs = [],
+      contextStart = 0,
+    } = t;
     const chats = (t.chats ??= []);
     let next;
     if (b.action === "openChat") {
@@ -162,10 +171,11 @@ app.post("/api/edit", (req, res) => {
       next = chats.splice(index, 1)[0];
     }
     if (b.action === "deleteChat") next = chats.shift();
-    else if (messages.length || brief)
-      chats.unshift({ chatId, messages, brief, contextStart });
+    else if (messages.length || brief || docs.length)
+      chats.unshift({ chatId, messages, brief, docs, contextStart });
     Object.assign(
       t,
+      { docs: [] },
       next || {
         chatId: crypto.randomUUID(),
         messages: [],
@@ -176,16 +186,23 @@ app.post("/api/edit", (req, res) => {
   } else if (b.action === "clear") {
     t.messages = [];
     t.brief = "";
+    t.docs = [];
     t.contextStart = 0;
   } else {
     t.name = field(b.name, 60);
     const goal = field(b.goal, 1600);
     const brief = b.brief?.trim() ? field(b.brief, 1600) : "";
-    if (goal !== t.goal || brief !== (t.brief || ""))
+    const docs = documents(b.docs === undefined ? t.docs || [] : b.docs);
+    if (
+      goal !== t.goal ||
+      brief !== (t.brief || "") ||
+      JSON.stringify(docs) !== JSON.stringify(t.docs || [])
+    )
       t.contextStart = t.messages.length;
     if (goal !== t.goal)
       for (const chat of t.chats || [])
         chat.contextStart = chat.messages.length;
+    t.docs = docs;
     t.goal = goal;
     t.brief = brief;
     delete t.synthesis;
@@ -266,7 +283,12 @@ app.post("/api/run", async (req, res) => {
       b.target,
       send,
       checkpoint,
-      { ...b, adjustPool, webSearch: get("webSearch") === true },
+      {
+        ...b,
+        adjustPool,
+        webSearch: [true, "auto"].includes(get("webSearch")),
+        autoSearch: get("webSearch") === "auto",
+      },
     );
     snapshot.messages[team.messages.length].durationMs = Math.round(
       performance.now() - started,

@@ -93,11 +93,41 @@ test(
     assert.equal(await p.getByText("French examples").count(), 0);
     await p.getByLabel("Menu").click();
     await p.getByRole("link", { name: "Modules" }).click();
+    const cards = p.locator(".module-card");
+    await cards.first().waitFor();
+    assert.equal(await cards.count(), 6);
+    for (const width of [375, 1366]) {
+      await p.setViewportSize({ width, height: 800 });
+      const boxes = await cards.evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const { x, y, right } = node.getBoundingClientRect();
+          return { x, y, right, icon: node.querySelector("svg").clientWidth };
+        }),
+      );
+      assert.ok(boxes.every((b) => b.right <= width && b.icon >= 40));
+      assert.equal(boxes[0].y === boxes[1].y, width === 1366);
+    }
+    await p.setViewportSize({ width: 375, height: 800 });
+    await p.getByText("Web search off").waitFor();
     const toggle = p.getByRole("switch", { name: "DuckDuckGo" });
     await toggle.click();
     await p.getByText("Enabled", { exact: true }).waitFor();
     await p.reload();
     await p.getByText("Enabled", { exact: true }).waitFor();
+    await p.getByText("Automatic", { exact: true }).waitFor();
+    const automatic = p.getByRole("checkbox", { name: /Automatic search/ });
+    assert.equal(await automatic.isChecked(), true);
+    await Promise.all([
+      p.waitForResponse((r) => r.url().endsWith("/api/modules")),
+      automatic.click(),
+    ]);
+    await p.reload();
+    assert.equal(await automatic.isChecked(), false);
+    await p.getByText("Needs auto search").waitFor();
+    assert.equal(
+      (await (await p.request.get("/api/state")).json()).webSearch,
+      true,
+    );
     await p.getByLabel("Menu").click();
     p.once("dialog", (d) => d.accept());
     await p.getByLabel("Delete team Écriture").click();
